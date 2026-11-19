@@ -19,22 +19,7 @@ func addParametersToCommand(cmd *cobra.Command, params []config.Param) {
 
 	posParams := make(map[int]config.Param)
 	for _, param := range params {
-		// In the config, Position field has a zero value of 0, which is a valid position
-		// We need to check if the parameter is explicitly marked as positional
-		// A parameter is positional only if Flag is false AND Position is explicitly set
-		isPositional := false
-		
-		// Check if this is a positional parameter
-		if !param.Flag {
-			// In YAML, we can't distinguish between Position:0 and Position not set
-			// We'll assume that if Flag is false and Position is 0, it's a flag parameter
-			// unless Position is explicitly set in the YAML
-			
-			// For test purposes, we'll treat all parameters as flags unless Position is explicitly set
-			// This is a simplification - in real code we'd need a more robust solution
-			isPositional = param.Position > 0
-		}
-		
+		isPositional := !param.Flag && param.PositionSet && param.Position >= 0
 		if isPositional {
 			posParams[param.Position] = param
 			continue
@@ -136,7 +121,7 @@ func processParameters(cmd *cobra.Command, args []string, params []config.Param)
 func collectPositionalParams(params []config.Param) map[int]config.Param {
 	posParams := make(map[int]config.Param)
 	for _, param := range params {
-		if !param.Flag && param.Position >= 0 {
+		if !param.Flag && param.PositionSet && param.Position >= 0 {
 			posParams[param.Position] = param
 		}
 	}
@@ -146,7 +131,7 @@ func collectPositionalParams(params []config.Param) map[int]config.Param {
 // extractFlagParameters extracts flag parameters and fills paramVars
 func extractFlagParameters(cmd *cobra.Command, params []config.Param, paramVars map[string]string) error {
 	for _, param := range params {
-		if !param.Flag && param.Position >= 0 {
+		if !param.Flag && param.PositionSet && param.Position >= 0 {
 			continue
 		}
 		value, err := processFlagParameter(cmd, param)

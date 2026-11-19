@@ -15,6 +15,7 @@ import (
 
 // testExecutor is a simple executor that returns predefined results for commands
 // testExecutor is a mock executor for testing
+//
 //nolint:unused // Used in tests
 type testExecutor struct {
 	stdout         io.Writer
@@ -27,16 +28,16 @@ type testExecutor struct {
 func (e *testExecutor) Execute(command string, timeout time.Duration) error {
 	e.mutex.Lock()
 	defer e.mutex.Unlock()
-	
+
 	_, err := fmt.Fprintf(e.stdout, "Executing command '%s'...\n", command)
 	if err != nil {
 		return fmt.Errorf("failed to write to stdout: %w", err)
 	}
-	
+
 	if err, ok := e.commandResults[command]; ok {
 		return err
 	}
-	
+
 	// Default to success
 	return nil
 }
@@ -45,16 +46,16 @@ func (e *testExecutor) Execute(command string, timeout time.Duration) error {
 func (e *testExecutor) ExecuteWithOutput(command string, timeout time.Duration) (string, error) {
 	e.mutex.Lock()
 	defer e.mutex.Unlock()
-	
+
 	_, err := fmt.Fprintf(e.stdout, "Executing command '%s'...\n", command)
 	if err != nil {
 		return "", fmt.Errorf("failed to write to stdout: %w", err)
 	}
-	
+
 	if err, ok := e.commandResults[command]; ok {
 		return "", err
 	}
-	
+
 	// Default to success with empty output
 	return "", nil
 }
@@ -163,6 +164,9 @@ func TestCommandHandler_ExecuteCommand(t *testing.T) {
 				t.Errorf("Unexpected error: %v", err)
 			}
 			output := buf.String()
+			if tt.command == "with-false-condition" && strings.Contains(output, "should not run") {
+				t.Errorf("Command with a false condition executed: %q", output)
+			}
 			for _, want := range tt.expectedOutput {
 				if !strings.Contains(output, want) {
 					t.Errorf("Expected output to contain '%s', got '%s'", want, output)
@@ -171,6 +175,69 @@ func TestCommandHandler_ExecuteCommand(t *testing.T) {
 		})
 	}
 
+}
+
+func TestCommandHandlerWorkingDirectoryAndTaskVariables(t *testing.T) {
+	workingDir := t.TempDir()
+	tests := []struct {
+		name         string
+		command      config.Command
+		variables    map[string]string
+		wantOutput   string
+		minimumCount int
+	}{
+		{
+			name: "single command working directory",
+			command: config.Command{
+				Run:        "pwd",
+				WorkingDir: workingDir,
+			},
+			wantOutput: workingDir,
+		},
+		{
+			name: "sequential task working directory and variables",
+			command: config.Command{
+				Tasks:      []string{`printf '%s|%s' "$VALUE" "$(pwd)"`},
+				WorkingDir: workingDir,
+			},
+			variables:  map[string]string{"VALUE": "from-param"},
+			wantOutput: "from-param|" + workingDir,
+		},
+		{
+			name: "parallel task working directory and variables",
+			command: config.Command{
+				Tasks:      []string{`printf '%s|%s' "$VALUE" "$(pwd)"`, `printf '%s|%s' "$VALUE" "$(pwd)"`},
+				Parallel:   true,
+				WorkingDir: workingDir,
+			},
+			variables:    map[string]string{"VALUE": "from-param"},
+			wantOutput:   "from-param|" + workingDir,
+			minimumCount: 2,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			output := &strings.Builder{}
+			exec := executor.NewDefaultExecutor()
+			exec.SetStdout(output)
+			exec.SetStderr(output)
+			handler := NewCommandHandler(&config.ProjectConfig{
+				Commands: map[string]config.Command{"test": tt.command},
+			}, exec)
+
+			if err := handler.ExecuteCommand("test", tt.variables); err != nil {
+				t.Fatalf("ExecuteCommand() error = %v", err)
+			}
+			minimumCount := tt.minimumCount
+			if minimumCount == 0 {
+				minimumCount = 1
+			}
+			if count := strings.Count(output.String(), tt.wantOutput); count < minimumCount {
+				t.Errorf("output contains %q %d times, want at least %d; output: %q", tt.wantOutput, count, minimumCount, output.String())
+			}
+		})
+	}
 }
 
 func TestCommandHandler_ExecuteCommandWithTimeout(t *testing.T) {
@@ -331,7 +398,7 @@ func TestCommandHandler_ParallelAndSequentialEdgeCases(t *testing.T) {
 				},
 				"parallel-parent": {
 					Parallel: true,
-					Tasks: []string{"fail", "ok"},
+					Tasks:    []string{"fail", "ok"},
 				},
 			},
 		}
@@ -352,7 +419,7 @@ func TestCommandHandler_ParallelAndSequentialEdgeCases(t *testing.T) {
 			Commands: map[string]config.Command{
 				"parallel-empty": {
 					Parallel: true,
-					Tasks: []string{},
+					Tasks:    []string{},
 				},
 			},
 		}
@@ -418,7 +485,7 @@ func TestCommandHandler_ParallelAndSequentialEdgeCases(t *testing.T) {
 		Commands: map[string]config.Command{
 			"parallel-parent": {
 				Parallel: true,
-				Tasks: []string{"echo 'parallel1'", "echo 'parallel2'"},
+				Tasks:    []string{"echo 'parallel1'", "echo 'parallel2'"},
 			},
 			"parallel1": {
 				Run:         "echo 'parallel1'",
@@ -533,7 +600,7 @@ func assertErrorContains(t *testing.T, err error, expected string) {
 		t.Errorf("Expected error containing '%s', got nil", expected)
 		return
 	}
-	
+
 	if !strings.Contains(err.Error(), expected) {
 		t.Errorf("Expected error to contain '%s', got: %v", expected, err)
 	}
@@ -552,16 +619,16 @@ func TestCommandHandler_Subcommands(t *testing.T) {
 func testListSubcommands(t *testing.T) {
 	handler, buf := setupSubcommandTest(t)
 	buf.Reset()
-	
+
 	err := handler.ExecuteCommand("parent", nil)
 	if err != nil {
 		t.Errorf("Expected no error when listing subcommands, got: %v", err)
 	}
 
 	output := buf.String()
-	assertOutputContains(t, output, 
-		"Available subcommands for 'parent'", 
-		"First subcommand", 
+	assertOutputContains(t, output,
+		"Available subcommands for 'parent'",
+		"First subcommand",
 		"Second subcommand")
 }
 
@@ -569,7 +636,7 @@ func testListSubcommands(t *testing.T) {
 func testExecuteSpecificSubcommand(t *testing.T) {
 	handler, buf := setupSubcommandTest(t)
 	buf.Reset()
-	
+
 	err := handler.ExecuteCommand("parent:subcommand1", nil)
 	if err != nil {
 		t.Errorf("Expected no error when executing subcommand, got: %v", err)
@@ -582,7 +649,7 @@ func testExecuteSpecificSubcommand(t *testing.T) {
 // testInvalidSubcommandName tests executing a non-existent subcommand
 func testInvalidSubcommandName(t *testing.T) {
 	handler, _ := setupSubcommandTest(t)
-	
+
 	err := handler.ExecuteCommand("parent:99", nil)
 	assertErrorContains(t, err, "not found in command")
 }
@@ -590,7 +657,7 @@ func testInvalidSubcommandName(t *testing.T) {
 // testInvalidSubcommandFormat tests executing an invalid subcommand format
 func testInvalidSubcommandFormat(t *testing.T) {
 	handler, _ := setupSubcommandTest(t)
-	
+
 	err := handler.ExecuteCommand("parent:invalid", nil)
 	assertErrorContains(t, err, "not found in command")
 }
@@ -602,7 +669,7 @@ func TestCommandHandler_ExecuteCommand_ErrorCases(t *testing.T) {
 			"missing-run": {}, // No Run or Commands
 			"parent": {
 				Parallel: true,
-				Tasks: []string{"echo $PARAM1", "echo $PARAM2"},
+				Tasks:    []string{"echo $PARAM1", "echo $PARAM2"},
 				Params: []config.Param{
 					{Name: "PARAM1", Type: "string", Default: "default1"},
 					{Name: "PARAM2", Type: "string", Default: "default2"},
@@ -898,6 +965,7 @@ func TestParseTimeout(t *testing.T) {
 
 // mockCommandHandler is a custom mock for testing the executeDependencies method
 // mockCommandHandler is a mock command handler for testing
+//
 //nolint:unused // Used in tests
 type mockCommandHandler struct {
 	CommandHandler
@@ -905,6 +973,7 @@ type mockCommandHandler struct {
 }
 
 // Override ExecuteCommand to return predefined results
+//
 //nolint:unused // Used in tests
 func (m *mockCommandHandler) ExecuteCommand(cmdName string, cmdVars map[string]string) error {
 	// For the test cases, we want to simulate the actual command execution
@@ -912,12 +981,12 @@ func (m *mockCommandHandler) ExecuteCommand(cmdName string, cmdVars map[string]s
 	if err, ok := m.executeResults[cmdName]; ok {
 		return err
 	}
-	
+
 	// For the test commands themselves, we want to return nil to indicate success
 	if cmdName == "with-deps" || cmdName == "with-failing-deps" || cmdName == "check-all" {
 		return nil
 	}
-	
+
 	// For any other command, we'll return a not found error
 	return fmt.Errorf("command '%s' not found", cmdName)
 }
@@ -951,7 +1020,7 @@ func TestRunParallelCommands(t *testing.T) {
 
 		// Create a command with parallel tasks
 		cmd := config.Command{
-			Run:   "",
+			Run: "",
 			Tasks: []string{
 				"echo 'Task 1'",
 				"echo 'Task 2'",
@@ -995,7 +1064,7 @@ func TestRunSequentialCommands(t *testing.T) {
 
 		// Create a command with sequential tasks
 		cmd := config.Command{
-			Run:   "",
+			Run: "",
 			Tasks: []string{
 				"echo 'Task 1'",
 				"echo 'Task 2'",

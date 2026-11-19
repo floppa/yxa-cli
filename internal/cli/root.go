@@ -14,11 +14,12 @@ var exitFunc = os.Exit
 
 // RootCommand manages the root command and its subcommands
 type RootCommand struct {
-	Config   *config.ProjectConfig
-	Executor executor.CommandExecutor
-	Handler  *CommandHandler
-	RootCmd  *cobra.Command
-	DryRun   bool // global dry-run flag
+	Config     *config.ProjectConfig
+	ConfigPath string
+	Executor   executor.CommandExecutor
+	Handler    *CommandHandler
+	RootCmd    *cobra.Command
+	DryRun     bool // global dry-run flag
 }
 
 // NewRootCommand creates a new root command
@@ -88,9 +89,8 @@ func (r *RootCommand) loadConfigAndRegisterCommands(configFlagValue string) erro
 
 // shouldLoadNewConfig determines if a new configuration should be loaded
 func (r *RootCommand) shouldLoadNewConfig(configFlagValue string) bool {
-	// If configFlagValue is provided, always try to load it
 	if configFlagValue != "" {
-		return true
+		return configFlagValue != r.ConfigPath
 	}
 
 	// If no config is loaded yet, try to load from default locations
@@ -103,24 +103,11 @@ func (r *RootCommand) shouldLoadNewConfig(configFlagValue string) bool {
 
 // loadConfiguration loads the configuration from the specified path or default locations
 func (r *RootCommand) loadConfiguration(configFlagValue string) (*config.ProjectConfig, error) {
-	// If configFlagValue is provided, use it directly
-	if configFlagValue != "" {
-		return r.loadConfigFromPath(configFlagValue)
-	}
-
-	// Try to load from the current directory first
-	localPath := "./yxa.yml"
-	if _, statErr := os.Stat(localPath); statErr == nil {
-		// Local config file exists, load it
-		return r.loadConfigFromPath(localPath)
-	}
-
-	// No local config, try to resolve using standard paths
 	path, err := config.ResolveConfigPath(configFlagValue)
 	if err != nil {
 		return nil, fmt.Errorf("failed to resolve config path: %w", err)
 	}
-
+	r.ConfigPath = path
 	return r.loadConfigFromPath(path)
 }
 

@@ -32,6 +32,44 @@ func setupTestEnv(t *testing.T) (string, func()) {
 	return tempDir, cleanup
 }
 
+func TestInitializeApp_YXAConfigOverridesLocal(t *testing.T) {
+	tempDir, cleanup := setupTestEnv(t)
+	defer cleanup()
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("XDG_CONFIG_HOME", "")
+
+	localConfig := `variables:
+  SOURCE: local
+commands:
+  local:
+    run: echo local
+`
+	envConfig := `variables:
+  SOURCE: environment
+commands:
+  environment:
+    run: echo environment
+`
+	envConfigPath := filepath.Join(tempDir, "environment.yml")
+	if err := os.WriteFile(filepath.Join(tempDir, "yxa.yml"), []byte(localConfig), 0644); err != nil {
+		t.Fatalf("failed to write local config: %v", err)
+	}
+	if err := os.WriteFile(envConfigPath, []byte(envConfig), 0644); err != nil {
+		t.Fatalf("failed to write environment config: %v", err)
+	}
+	t.Setenv("YXA_CONFIG", envConfigPath)
+
+	previousConfigFlag := ConfigFlag
+	ConfigFlag = ""
+	defer func() { ConfigFlag = previousConfigFlag }()
+
+	root, err := InitializeApp()
+	assert.NoError(t, err)
+	assert.Equal(t, "environment", root.Config.Variables["SOURCE"])
+	assert.Contains(t, root.Config.Commands, "environment")
+	assert.NotContains(t, root.Config.Commands, "local")
+}
+
 func TestInitializeApp_Execution(t *testing.T) {
 
 	// Test with valid configuration
@@ -102,7 +140,7 @@ commands:
 		// Initialize app - should fail due to circular dependencies
 		root, err := InitializeApp()
 		// Check that we got an error about circular dependencies
-		assert.Error(t, err) 
+		assert.Error(t, err)
 		assert.Contains(t, err.Error(), "circular dependency detected")
 		// Root should still be returned even when there's an error
 		assert.NotNil(t, root)

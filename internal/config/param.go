@@ -1,5 +1,7 @@
 package config
 
+import "gopkg.in/yaml.v3"
+
 // Param represents a command parameter, which can be either a flag or a positional parameter
 type Param struct {
 	Name        string `yaml:"name"`
@@ -9,6 +11,24 @@ type Param struct {
 	Required    bool   `yaml:"required,omitempty"`
 	Flag        bool   `yaml:"flag,omitempty"`     // Is this a flag parameter?
 	Position    int    `yaml:"position,omitempty"` // Position for positional params (-1 means not positional)
+	PositionSet bool   `yaml:"-"`                   // Whether position was explicitly configured
+}
+
+func (p *Param) UnmarshalYAML(node *yaml.Node) error {
+	type plain Param
+	*p = Param{Position: -1}
+	if err := node.Decode((*plain)(p)); err != nil {
+		return err
+	}
+	if node.Kind == yaml.MappingNode {
+		for i := 0; i+1 < len(node.Content); i += 2 {
+			if node.Content[i].Value == "position" {
+				p.PositionSet = true
+				break
+			}
+		}
+	}
+	return nil
 }
 
 // ProcessParamDefinition extracts name and shorthand from the parameter definition

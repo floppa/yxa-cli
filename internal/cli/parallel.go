@@ -97,7 +97,11 @@ func syncWrite(writer io.Writer, format string, args ...interface{}) {
 var outputMutex sync.Mutex
 
 // executeParallelCommands executes multiple tasks in parallel
-func (h *CommandHandler) executeParallelCommands(cmdName string, cmd config.Command, timeout time.Duration) error {
+func (h *CommandHandler) executeParallelCommands(cmdName string, cmd config.Command, timeout time.Duration, variables ...map[string]string) error {
+	var cmdVars map[string]string
+	if len(variables) > 0 {
+		cmdVars = variables[0]
+	}
 	var wg sync.WaitGroup
 	errChan := make(chan error, len(cmd.Tasks))
 
@@ -124,7 +128,7 @@ func (h *CommandHandler) executeParallelCommands(cmdName string, cmd config.Comm
 			cmdID := fmt.Sprintf("#%d", index+1)
 
 			// Replace variables in the command
-			cmdStr = h.replaceVariablesInString(cmdStr, nil)
+			cmdStr = h.replaceVariablesInString(cmdStr, cmdVars)
 			// Log the command execution to stdout so it's visible in the main output
 			syncWrite(h.Executor.GetStdout(), "Executing parallel sub-command %s for '%s'...\n", cmdID, cmdName)
 
@@ -143,7 +147,7 @@ func (h *CommandHandler) executeParallelCommands(cmdName string, cmd config.Comm
 			done := make(chan error, 1)
 			go func() {
 				// Execute the command and capture its output
-				_, err := localExecutor.ExecuteWithOutput(cmdStr, timeout)
+				_, err := localExecutor.ExecuteWithOutputInDir(cmdStr, timeout, cmd.WorkingDir)
 
 				// Get the buffered output
 				output := cmdOutputBuffer.String()
