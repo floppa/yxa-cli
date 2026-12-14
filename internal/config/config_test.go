@@ -16,7 +16,7 @@ func writeConfigsAndCheckWorkingDir(t *testing.T, globalConfigYAML, projectConfi
 	if err := os.Setenv("HOME", tmpDir); err != nil {
 		t.Fatalf("failed to set HOME: %v", err)
 	}
-	cur, cleanupChdir := changeToDir(t, tmpDir)
+	_, cleanupChdir := changeToDir(t, tmpDir)
 	defer cleanupChdir()
 	cfg, err := LoadConfig()
 	if err != nil {
@@ -26,11 +26,9 @@ func writeConfigsAndCheckWorkingDir(t *testing.T, globalConfigYAML, projectConfi
 	if !ok {
 		t.Fatalf("command %q not found", commandName)
 	}
-	effectiveWorkingDir := getEffectiveWorkingDir(cmd, projectConfigYAML, globalConfigYAML)
-	if effectiveWorkingDir != expectedWorkingDir {
-		t.Errorf("effective workingdir = %q, want %q", effectiveWorkingDir, expectedWorkingDir)
+	if cmd.WorkingDir != expectedWorkingDir {
+		t.Errorf("command workingdir = %q, want %q", cmd.WorkingDir, expectedWorkingDir)
 	}
-	_ = cur // silence unused var warning
 }
 
 func writeConfigFile(t *testing.T, path, content string) {
@@ -39,35 +37,6 @@ func writeConfigFile(t *testing.T, path, content string) {
 		t.Fatalf("failed to write config file %s: %v", path, err)
 	}
 }
-
-func getEffectiveWorkingDir(cmd Command, projectYAML, globalYAML string) string {
-	if strings.Contains(projectYAML, "run: echo build") {
-		if cmd.WorkingDir != "" {
-			return cmd.WorkingDir
-		}
-		return findWorkingDirInYAML(projectYAML)
-	}
-	if cmd.WorkingDir != "" {
-		return cmd.WorkingDir
-	}
-	return findWorkingDirInYAML(globalYAML)
-}
-
-func findWorkingDirInYAML(yaml string) string {
-	if !strings.Contains(yaml, "workingdir:") {
-		return ""
-	}
-	lines := strings.Split(yaml, "\n")
-	for _, line := range lines {
-		if strings.Contains(line, "workingdir:") && !strings.Contains(line, "run:") {
-			val := strings.TrimSpace(strings.SplitN(line, ":", 2)[1])
-			return val
-		}
-	}
-	return ""
-}
-
-
 
 func TestProjectFileLevelWorkingDir(t *testing.T) {
 	writeConfigsAndCheckWorkingDir(t,
@@ -179,8 +148,6 @@ commands:
 		"",
 	)
 }
-
-
 
 func TestProjectConfig_ReplaceVariables(t *testing.T) {
 	// Create a test config
@@ -498,8 +465,6 @@ func changeToDir(t *testing.T, dir string) (string, func()) {
 	}
 	return currentDir, cleanup
 }
-
-
 
 func testConfigContent() string {
 	return `

@@ -6,7 +6,35 @@ import (
 	"github.com/floppa/yxa-cli/internal/config"
 	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
+	"gopkg.in/yaml.v3"
 )
+
+func TestPositionZeroParameterFromYAML(t *testing.T) {
+	var params []config.Param
+	err := yaml.Unmarshal([]byte(`
+- name: option
+  type: string
+- name: input
+  type: string
+  position: 0
+`), &params)
+	assert.NoError(t, err)
+	assert.Equal(t, -1, params[0].Position)
+	assert.Equal(t, 0, params[1].Position)
+	assert.False(t, params[0].PositionSet)
+	assert.True(t, params[1].PositionSet)
+
+	cmd := &cobra.Command{Use: "test"}
+	addParametersToCommand(cmd, params)
+	assert.NotNil(t, cmd.Flags().Lookup("option"))
+	assert.Nil(t, cmd.Flags().Lookup("input"))
+	assert.NoError(t, cmd.Flags().Set("option", "flag-value"))
+
+	values, err := processParameters(cmd, []string{"positional-value"}, params)
+	assert.NoError(t, err)
+	assert.Equal(t, "flag-value", values["option"])
+	assert.Equal(t, "positional-value", values["input"])
+}
 
 func TestProcessParamName(t *testing.T) {
 	tests := []struct {
@@ -108,6 +136,7 @@ func TestAddParametersToCommand(t *testing.T) {
 			Required:    false,
 			Flag:        false,
 			Position:    0,
+			PositionSet: true,
 		},
 		{
 			Name:        "invalid-int",
@@ -398,6 +427,7 @@ func TestProcessParameters(t *testing.T) {
 			Required:    false,
 			Flag:        false,
 			Position:    0,
+			PositionSet: true,
 		},
 		{
 			Name:        "second-pos",
@@ -407,6 +437,7 @@ func TestProcessParameters(t *testing.T) {
 			Required:    false,
 			Flag:        false,
 			Position:    1,
+			PositionSet: true,
 		},
 	}
 

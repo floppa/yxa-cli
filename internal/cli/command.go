@@ -81,8 +81,12 @@ func (h *CommandHandler) ExecuteCommand(cmdName string, cmdVars map[string]strin
 // executeCommandWithDependencies handles command execution with dependencies
 func (h *CommandHandler) executeCommandWithDependencies(cmdName string, cmd config.Command, cmdVars map[string]string) error {
 	// Check if the command has a condition
-	if err := h.checkCommandCondition(cmdName, cmd, cmdVars); err != nil {
+	shouldRun, err := h.checkCommandCondition(cmdName, cmd, cmdVars)
+	if err != nil {
 		return err
+	}
+	if !shouldRun {
+		return nil
 	}
 
 	// Execute dependencies first
@@ -123,18 +127,18 @@ func (h *CommandHandler) validateCommandExecutability(cmdName string, cmd config
 }
 
 // checkCommandCondition evaluates a command's condition if present
-func (h *CommandHandler) checkCommandCondition(cmdName string, cmd config.Command, cmdVars map[string]string) error {
+func (h *CommandHandler) checkCommandCondition(cmdName string, cmd config.Command, cmdVars map[string]string) (bool, error) {
 	if cmd.Condition == "" {
-		return nil
+		return true, nil
 	}
 
 	// Evaluate the condition with parameter variables
 	if !h.Config.EvaluateConditionWithParams(cmd.Condition, cmdVars) {
 		fmt.Printf("Skipping command '%s' (condition not met: %s)\n", cmdName, cmd.Condition)
-		return nil
+		return false, nil
 	}
 
-	return nil
+	return true, nil
 }
 
 // executeDependencies executes all dependencies for a command
@@ -233,7 +237,7 @@ func (h *CommandHandler) executeCommandBody(cmdName string, cmd config.Command, 
 
 // runPreHook executes the pre-hook if defined
 func (h *CommandHandler) runPreHook(cmdName string, cmd config.Command, cmdVars map[string]string) error {
-	return h.executeHook(cmdName, "pre", cmd.Pre, cmdVars)
+	return h.executeHook(cmdName, "pre", cmd.Pre, cmdVars, cmd.WorkingDir)
 }
 
 // runMainCommand handles the main command execution logic
@@ -263,7 +267,7 @@ func (h *CommandHandler) runSingleCommand(cmdName string, cmd config.Command, cm
 		fmt.Printf("[dry-run] Would execute: %s\n", cmdStr)
 		return nil
 	}
-	if err := h.Executor.Execute(cmdStr, timeout); err != nil {
+	if err := h.executeWithWorkingDir(cmdStr, timeout, cmd.WorkingDir); err != nil {
 		return fmt.Errorf("failed to execute command '%s': %w", cmdName, err)
 	}
 	return nil
@@ -278,7 +282,7 @@ func (h *CommandHandler) runParallelCommands(cmdName string, cmd config.Command,
 		}
 		return nil
 	}
-	if err := h.executeParallelCommands(cmdName, cmd, timeout); err != nil {
+	if err := h.executeParallelCommands(cmdName, cmd, timeout, cmdVars); err != nil {
 		return fmt.Errorf("failed to execute parallel commands for '%s': %w", cmdName, err)
 	}
 	return nil
@@ -293,7 +297,7 @@ func (h *CommandHandler) runSequentialCommands(cmdName string, cmd config.Comman
 		}
 		return nil
 	}
-	if err := h.executeSequentialCommands(cmdName, cmd, timeout); err != nil {
+	if err := h.executeSequentialCommands(cmdName, cmd, timeout, cmdVars); err != nil {
 		return fmt.Errorf("failed to execute sequential commands for '%s': %w", cmdName, err)
 	}
 	return nil
@@ -301,13 +305,17 @@ func (h *CommandHandler) runSequentialCommands(cmdName string, cmd config.Comman
 
 // runPostHook executes the post-hook if defined
 func (h *CommandHandler) runPostHook(cmdName string, cmd config.Command, cmdVars map[string]string) error {
-	return h.executeHook(cmdName, "post", cmd.Post, cmdVars)
+	return h.executeHook(cmdName, "post", cmd.Post, cmdVars, cmd.WorkingDir)
 }
 
 // executeHook executes a pre or post hook for a command
-func (h *CommandHandler) executeHook(cmdName, hookType, hookCmd string, cmdVars map[string]string) error {
+func (h *CommandHandler) executeHook(cmdName, hookType, hookCmd string, cmdVars map[string]string, workingDirs ...string) error {
 	if hookCmd == "" {
 		return nil
+	}
+	workingDir := ""
+	if len(workingDirs) > 0 {
+		workingDir = workingDirs[0]
 	}
 
 	fmt.Printf("Executing %s-hook for '%s'...\n", hookType, cmdName)
@@ -316,7 +324,7 @@ func (h *CommandHandler) executeHook(cmdName, hookType, hookCmd string, cmdVars 
 		fmt.Printf("[dry-run] Would execute (%s-hook): %s\n", hookType, hookCmdStr)
 		return nil
 	}
-	if err := h.Executor.Execute(hookCmdStr, 0); err != nil {
+	if err := h.executeWithWorkingDir(hookCmdStr, 0, workingDir); err != nil {
 		return fmt.Errorf("failed to execute %s-hook for command '%s': %w", hookType, cmdName, err)
 	}
 
@@ -425,12 +433,16 @@ func (h *CommandHandler) getSubcommandDescription(cmd config.Command) string {
 }
 
 // executeSequentialCommands executes multiple tasks sequentially
-func (h *CommandHandler) executeSequentialCommands(cmdName string, cmd config.Command, timeout time.Duration) error {
+func (h *CommandHandler) executeSequentialCommands(cmdName string, cmd config.Command, timeout time.Duration, variables ...map[string]string) error {
+	var cmdVars map[string]string
+	if len(variables) > 0 {
+		cmdVars = variables[0]
+	}
 	for i, cmdStr := range cmd.Tasks {
-		cmdStr = h.replaceVariablesInString(cmdStr, nil)
+		cmdStr = h.replaceVariablesInString(cmdStr, cmdVars)
 		fmt.Printf("Executing sequential sub-command #%d for '%s'...\n", i+1, cmdName)
 
-		err := h.Executor.Execute(cmdStr, timeout)
+		err := h.executeWithWorkingDir(cmdStr, timeout, cmd.WorkingDir)
 		if flusher, ok := h.Executor.GetStdout().(interface{ Flush() error }); ok {
 			_ = flusher.Flush()
 		}
@@ -439,6 +451,19 @@ func (h *CommandHandler) executeSequentialCommands(cmdName string, cmd config.Co
 		}
 	}
 	return nil
+}
+
+func (h *CommandHandler) executeWithWorkingDir(cmdStr string, timeout time.Duration, workingDir string) error {
+	if workingDir == "" {
+		return h.Executor.Execute(cmdStr, timeout)
+	}
+	executorWithDir, ok := h.Executor.(interface {
+		ExecuteInDir(string, time.Duration, string) error
+	})
+	if !ok {
+		return fmt.Errorf("command executor does not support working directories")
+	}
+	return executorWithDir.ExecuteInDir(cmdStr, timeout, workingDir)
 }
 
 // Note: executeParallelCommands is implemented in parallel.go

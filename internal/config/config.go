@@ -97,6 +97,7 @@ func LoadConfigFrom(configPath string) (*ProjectConfig, error) {
 	if err := yaml.Unmarshal(data, &config); err != nil {
 		return nil, fmt.Errorf("failed to parse config file: %w", err)
 	}
+	applyWorkingDirDefaults(config.Commands, config.WorkingDir)
 
 	// Initialize the environment variables map
 	config.envVars = make(map[string]string)
@@ -130,6 +131,16 @@ func LoadConfigFrom(configPath string) (*ProjectConfig, error) {
 	}
 
 	return &config, nil
+}
+
+func applyWorkingDirDefaults(commands map[string]Command, workingDir string) {
+	for name, cmd := range commands {
+		if cmd.WorkingDir == "" {
+			cmd.WorkingDir = workingDir
+		}
+		applyWorkingDirDefaults(cmd.Commands, workingDir)
+		commands[name] = cmd
+	}
 }
 
 // getGlobalConfigPath returns the path to the global config, or error if not found or not applicable.

@@ -134,6 +134,11 @@ func executeWithContext(cmd *exec.Cmd, timeout time.Duration) error {
 
 // Execute runs a shell command with optional timeout
 func (e *DefaultExecutor) Execute(cmdStr string, timeout time.Duration) error {
+	return e.ExecuteInDir(cmdStr, timeout, "")
+}
+
+// ExecuteInDir runs a shell command from the specified working directory.
+func (e *DefaultExecutor) ExecuteInDir(cmdStr string, timeout time.Duration, workingDir string) error {
 	// Lock to safely access stdout/stderr
 	e.mutex.Lock()
 
@@ -142,6 +147,7 @@ func (e *DefaultExecutor) Execute(cmdStr string, timeout time.Duration) error {
 	cmdExec.Stdout = e.Stdout
 	cmdExec.Stderr = e.Stderr
 	cmdExec.Stdin = os.Stdin
+	cmdExec.Dir = workingDir
 
 	// Unlock after setting up the command
 	e.mutex.Unlock()
@@ -152,6 +158,11 @@ func (e *DefaultExecutor) Execute(cmdStr string, timeout time.Duration) error {
 
 // ExecuteWithOutput runs a shell command and returns its output
 func (e *DefaultExecutor) ExecuteWithOutput(cmdStr string, timeout time.Duration) (string, error) {
+	return e.ExecuteWithOutputInDir(cmdStr, timeout, "")
+}
+
+// ExecuteWithOutputInDir runs a shell command from the specified working directory and captures its stdout.
+func (e *DefaultExecutor) ExecuteWithOutputInDir(cmdStr string, timeout time.Duration, workingDir string) (string, error) {
 	// For thread safety, we need to use a different approach than Execute
 	// We'll create a separate command and buffer for this operation
 
@@ -169,6 +180,7 @@ func (e *DefaultExecutor) ExecuteWithOutput(cmdStr string, timeout time.Duration
 	if timeout == 0 {
 		// Create and configure the command
 		cmdExec := exec.Command("sh", "-c", cmdStr) // #nosec G204
+		cmdExec.Dir = workingDir
 
 		// Set up a multi-writer to capture output and also write to the original writers
 		cmdExec.Stdout = io.MultiWriter(&stdoutBuffer, stdout)
@@ -189,6 +201,7 @@ func (e *DefaultExecutor) ExecuteWithOutput(cmdStr string, timeout time.Duration
 
 	// Create and configure the command with context
 	cmdExec := exec.CommandContext(ctx, "sh", "-c", cmdStr) // #nosec G204
+	cmdExec.Dir = workingDir
 
 	// Set up a multi-writer to capture output and also write to the original writers
 	cmdExec.Stdout = io.MultiWriter(&stdoutBuffer, stdout)

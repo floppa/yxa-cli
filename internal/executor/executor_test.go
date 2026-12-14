@@ -79,6 +79,17 @@ func TestDefaultExecutor_Execute_Echo(t *testing.T) {
 	}
 }
 
+func TestDefaultExecutor_ExecuteWithOutputInDir(t *testing.T) {
+	dir := t.TempDir()
+	e := NewDefaultExecutor()
+	e.SetStdout(io.Discard)
+	e.SetStderr(io.Discard)
+
+	output, err := e.ExecuteWithOutputInDir("pwd", 0, dir)
+	assert.NoError(t, err)
+	assert.Equal(t, dir+"\n", output)
+}
+
 func TestDefaultExecutor_Execute_Error(t *testing.T) {
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer

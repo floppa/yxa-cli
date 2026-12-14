@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strings"
 
 	"github.com/floppa/yxa-cli/internal/cli"
 )
@@ -37,6 +38,11 @@ func run(args []string, out io.Writer) int {
 		}
 		return 0
 	}
+	previousConfigFlag := cli.ConfigFlag
+	cli.ConfigFlag = configFlagFromArgs(args)
+	defer func() {
+		cli.ConfigFlag = previousConfigFlag
+	}()
 
 	// Initialize the application
 	rootCmd, err := cli.InitializeApp()
@@ -52,4 +58,16 @@ func run(args []string, out io.Writer) int {
 	}
 
 	return 0
+}
+
+func configFlagFromArgs(args []string) string {
+	for i := 1; i < len(args); i++ {
+		if args[i] == "--config" && i+1 < len(args) {
+			return args[i+1]
+		}
+		if strings.HasPrefix(args[i], "--config=") {
+			return strings.TrimPrefix(args[i], "--config=")
+		}
+	}
+	return ""
 }
